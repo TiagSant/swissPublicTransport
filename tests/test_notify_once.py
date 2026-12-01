@@ -5,7 +5,9 @@ opened it. Two causes, both replayed here with the network held (as on a phone a
 1. Live refreshes piled up (one a minute, each waiting for the network) and each one, once the network came back,
    saved the alarms as they were when it started: the "rang" marks set meanwhile were lost and the alarms rang again.
 2. A warning rang in a live refresh, then the refresh waited for its alternatives and the page was closed before it
-   saved: the warning's mark was lost and it rang again when the app was opened."""
+   saved: the warning's mark was lost and it rang again when the app was opened.
+Since US-89 a warning waits for its alternatives (at most ALT_WAIT_MS, 20 s) before it rings: its mark is claimed when
+it rings, so a page closed during that wait rings it once when the app is opened again (3.)."""
 import os, json, datetime as dt
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -93,6 +95,7 @@ with sync_playwright() as p:
     S["gone"] = True
     pg.evaluate("window.__hold = '/connections'")             # the search for what replaces it never ends
     pg.clock.run_for(70000); pg.wait_for_timeout(1500)
+    pg.clock.run_for(25000); pg.wait_for_timeout(1500)        # US-89: no alternatives after 20 s, the warning goes anyway
     rang = notes(pg)
     assert len(rang) == 1 and "supprimé" in rang[0], rang
     pg.reload(); pg.wait_for_timeout(1500)                    # Android closed the page; the rider opens the app
@@ -100,6 +103,25 @@ with sync_playwright() as p:
     after = notes(pg)
     assert after == rang, f"rang again: {after}"
     ctx.close(); print("page closed → the warning rang once:", rang)
+    S["gone"] = False
+
+    # ---- 3. the page is closed while the warning waits for its alternatives (US-89): it rings once, when reopened
+    ctx, pg = start(b)
+    S["gone"] = True
+    pg.evaluate("window.__hold = '/connections'")
+    for _ in range(140):                                      # until the search for what replaces it is under way
+        pg.clock.run_for(1000)
+        if pg.evaluate("window.__held.length"): break
+    assert pg.evaluate("window.__held.length"), "no search for a replacement"
+    pg.wait_for_timeout(300)
+    assert notes(pg) == [], f"rang before its alternatives: {notes(pg)}"
+    assert not any(k.startswith("cancel") for k in fired(pg)), f"marked as rung, never rang: {fired(pg)}"
+    pg.reload(); pg.wait_for_timeout(1500)                    # closed during the wait; the network is back
+    pg.clock.run_for(70000); pg.wait_for_timeout(1500)
+    pg.clock.run_for(25000); pg.wait_for_timeout(1500)
+    rang = notes(pg)
+    assert len(rang) == 1 and "supprimé" in rang[0], f"should ring once: {rang}"
+    ctx.close(); print("closed while waiting → rang once on reopening:", rang)
     S["gone"] = False
     b.close()
 print("errors:", errors); assert not errors
