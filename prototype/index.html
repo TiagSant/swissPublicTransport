@@ -1724,6 +1724,7 @@
   const LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
   const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   let quaysPromise = null, leafletPromise = null, map = null, mapLayer = null, userLayer = null, watchId = null;
+  let mapTouched = false;   // the rider moved or zoomed the map since it was framed: a late reframe would undo that
 
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -1861,7 +1862,9 @@
     if (dest) { $('walkThere').href = walkUrl(dest); $('walkThere').textContent = t('walkThere'); $('walkThere').hidden = false; trackUser(dest, notes); }
   }
 
-  function trackUser(dest, notes) {
+  // fit: frame the rider and the destination together on the first fix (a platform map). A walk map keeps its own
+  // frame on the walk: the rider's dot and the live distance are shown, the view does not move to include them.
+  function trackUser(dest, notes, fit = true) {
     if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
     if (!navigator.geolocation) { $('mapInfo').textContent = [...notes, t('noLocation')].join(' '); return; }
     $('mapInfo').textContent = [...notes, t('locatingYou')].join(' ');
@@ -1873,7 +1876,7 @@
       L.circleMarker(me, { radius: 8, weight: 3, color: '#fff', fillColor: '#1c7ed6', fillOpacity: 1 }).addTo(userLayer);
       const d = distanceM(me, dest);
       $('mapInfo').textContent = [...notes, t('distance', { d: fmtDistance(d), min: fmtMin(walkMinutes(d)) })].join(' ');
-      if (first && d < 2000) map.fitBounds([me, dest], { padding: [50, 50], maxZoom: 19, animate: false });   // show both, once
+      if (fit && first && d < 2000) map.fitBounds([me, dest], { padding: [50, 50], maxZoom: 19, animate: false });   // show both, once
       first = false;
     }, () => { $('mapInfo').textContent = [...notes, t('noLocation')].join(' '); },
     { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
@@ -3200,6 +3203,11 @@
   // ride taken there, live, with the stop's other platforms around it so the right one is easy to spot.
   // While following a journey, the rider's position and the distance to that platform are shown too.
   let walkMapToken = 0;
+  // frame a walk on the map's current size (the texts and the button under the map change its height)
+  function frameWalk(bounds) {
+    map.invalidateSize({ animate: false });
+    map.fitBounds(bounds, { padding: [50, 50], maxZoom: 19, animate: false });
+  }
   async function openWalkMap(legs, k, opts = {}) {
     const l = legs[k];
     const { start, end } = walkEnds(legs, k);
@@ -3248,10 +3256,12 @@
       walkRoute(A.pos, B.pos).then(r => {
         if (!r || token !== walkMapToken || $('mapSheet').hidden) return;
         mapLayer.removeLayer(straight);
-        L.polyline(r.path, { color: '#1c7ed6', weight: 5, opacity: .9, lineCap: 'round', className: 'walk-route' }).addTo(mapLayer);
+        const route = L.polyline(r.path, { color: '#1c7ed6', weight: 5, opacity: .9, lineCap: 'round', className: 'walk-route' }).addTo(mapLayer);
+        // the streets can leave the straight line's box: frame the whole walk, unless the rider has moved the map
+        if (!mapTouched) frameWalk(route.getBounds().extend(A.pos).extend(B.pos));
         if (!opts.follow) $('mapInfo').textContent = [t('walkDistRoute', { d: fmtDistance(r.meters) }), ...notes.filter(x => x !== distNote)].join(' ');
       });
-      map.fitBounds([A.pos, B.pos], { padding: [50, 50], maxZoom: 19, animate: false });
+      mapTouched = false;
       const distNote = t('walkDist', { d: fmtDistance(distanceM(A.pos, B.pos) * DETOUR) });
       if (!opts.follow) notes.push(distNote);   // following: the live distance instead
       $('walkThere').href = `https://www.google.com/maps/dir/?api=1&origin=${A.pos[0]},${A.pos[1]}&destination=${B.pos[0]},${B.pos[1]}&travelmode=walking`;
@@ -3259,7 +3269,8 @@
       $('walkThere').hidden = false;
     } else if (A.pos || B.pos) map.setView(A.pos || B.pos, 18, { animate: false });
     $('mapInfo').textContent = notes.join(' ');
-    if (opts.follow && B.pos) trackUser(B.pos, notes);   // on the way: where am I, how far to the platform
+    if (A.pos && B.pos) frameWalk(L.latLngBounds([A.pos, B.pos]));   // once the texts around the map are set: its final size
+    if (opts.follow && B.pos) trackUser(B.pos, notes, false);   // on the way: where am I, how far to the platform (the frame stays on the walk)
   }
 
   // ---------- Map picker (US-15) ----------
@@ -3271,6 +3282,9 @@
     mapLayer = L.layerGroup().addTo(map);
     userLayer = L.layerGroup().addTo(map);
     map.on('click', e => { if (pickState) setPickPoint([e.latlng.lat, e.latlng.lng]); });
+    for (const ev of ['pointerdown', 'wheel', 'keydown']) map.getContainer().addEventListener(ev, () => { mapTouched = true; }, { passive: true });
+    // a longer or shorter info line resizes the map: keep Leaflet's size right, around the same centre
+    if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize({ animate: false })).observe(map.getContainer());
   }
   async function openPicker(which) {
     pickState = { which, pos: null, near: null };
