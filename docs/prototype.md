@@ -23,6 +23,7 @@ for t in tests/test_*.py; do python "$t" || echo "FAILED: $t"; done
 | `test_build_quays.py` | platform data builder (synthetic CSV) |
 | `test_my_places.py` | my places, address search, next stop after removal, alarms set late |
 | `test_alight_gps.py` | get-off reminders: live time of each ride, position, tunnel fallback |
+| `test_alight_not_early.py` | a get-off reminder never rings before the stop before the get-off stop: late vehicle approaching it (BUG-30) |
 | `test_finish_on_foot.py` | finish / start on foot: offer, switch both ways, learning, limits |
 | `test_followed_journey.py` | followed journey: live steps, platform change, missed / tight connection, alternatives |
 | `test_languages.py` | English, French, German, Italian, Romansh |
