@@ -3654,12 +3654,15 @@
     if (changed) { saveAlarms(list); renderAlarms(); }
     asks.forEach(x => requestStayOptions(...x));
   }
-  // The live time says "now", but a recent precise position says the vehicle is not there yet or still at the stop
+  // The live time says "now", but a recent precise position says the vehicle is not there yet or still at the stop.
+  // BUG-30: "not there yet" is told by the direction, not by a distance: not yet seen at the stop before and no closer
+  // to the get-off stop than to it, the vehicle is still coming (it rang 90–150 m before the stop before)
   function gpsHolds(a, x, n, now) {
     if (!gpsFresh(now) || !x.prevCoord || now - alightAt(a, x) > GPS_WAIT_MAX_MS) return false;
     const dPrev = distanceM(gps.fix.p, x.prevCoord);
     const seen = a.gpsSeen && a.gpsSeen[n];
-    return dPrev < LEFT_M || (!seen && dPrev > 150);
+    const coming = !seen && (x.stopCoord ? distanceM(gps.fix.p, x.stopCoord) >= dPrev : dPrev > 150);
+    return dPrev < LEFT_M || coming;
   }
   function gpsStatusText(a) {
     if (gps.denied) return (a.alights || []).some((x, n) => !a.fired['alight' + n]) ? t('gpsDenied') : '';
@@ -3877,8 +3880,10 @@
         const r = await boardOf(x.prevId, new Date(Math.min(x.at, now) - LOOKBACK_MIN * 60000));
         const m = r && findRun(r.stationboard, { category: x.category, number: x.number, toStopId: x.stopId, to: x.to }, x.at, schedOf).run;
         if (!m) continue;
-        const nm = normalize(m), liveAt = nm.real ? nm.real.getTime() : x.at;
-        if (x.liveAt !== liveAt) { x.liveAt = liveAt; changed = true; }
+        // BUG-30: only a live time of the board counts; without one, the time already known stays (it fell back on
+        // the planned time, dropping the first vehicle's delay until the trip refresh below put it back)
+        const nm = normalize(m);
+        if (nm.real && x.liveAt !== nm.real.getTime()) { x.liveAt = nm.real.getTime(); changed = true; }
       }
       if (a.fired.leave) continue;
       try {
